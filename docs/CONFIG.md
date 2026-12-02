@@ -21,7 +21,7 @@ Available options:
   - `maxRequests` (number): Requests a client may make in one window. Defaults to 60.
   - `banSeconds` (array of numbers): How long a client is banned for its 1st, 2nd, ... offense; the last entry repeats. Defaults to `[3600, 86400, 604800, 2592000]` (1 hour, 1 day, 1 week, 30 days).
   - `strikeMemorySeconds` (number): How long offenses are remembered. Defaults to 2592000 (30 days).
-  - `trustCloudflare` (boolean): Read the client address from `CF-Connecting-IP`. Only turn this on when the server can be reached through Cloudflare alone, or anyone can pick their own address. Defaults to false.
+  - `trustCloudflare` (boolean): Read the client address from `CF-Connecting-IP`. Only turn this on when the server can be reached through Cloudflare alone, or anyone can pick their own address. Requests without the header fall back to the connecting address. Defaults to false.
   - `ipv6Prefix` (number): IPv6 clients are grouped by this network size. Defaults to 64.
   - `allowlist` (array of strings): Addresses or CIDR ranges that are never limited.
   - `exemptPaths` (array of strings): Path prefixes that are never limited. Defaults to `["/assets", "/docs", "/openapi.json", "/metrics", "/capabilities"]`.

@@ -1,0 +1,25 @@
+# Production stack for rustlog with the Redis rate limiter. See docs/DEPLOY.md.
+# The deploy workflow sets RUSTLOG_IMAGE to the exact image it built; run by
+# hand, this falls back to the latest master build.
+services:
+  rustlog:
+    image: ${RUSTLOG_IMAGE:-ghcr.io/ryanpotat/rustlog:master}
+    container_name: rustlog
+    # Only reachable from this machine: put Cloudflare (tunnel or nginx) in front
+    ports:
+      - "127.0.0.1:8025:8025"
+    volumes:
+      - "./config.json:/config.json"
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: rustlog-redis
+    # Every rate limit key expires, so evict the soonest to expire if memory runs out.
+    # Append-only file keeps bans across restarts.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-ttl"]
+    volumes:
+      - "./redis-data:/data"
+    restart: unless-stopped
