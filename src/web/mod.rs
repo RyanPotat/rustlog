@@ -1,11 +1,12 @@
 mod admin;
 mod frontend;
 mod handlers;
+mod rate_limit;
 mod responders;
 pub mod schema;
 mod trace_layer;
 
-use self::handlers::no_cache_header;
+use self::{handlers::no_cache_header, rate_limit::RateLimiter};
 use crate::{app::App, bot::BotMessage, web::admin::admin_auth, ShutdownRx};
 use aide::{
     axum::{
@@ -51,6 +52,11 @@ pub async fn run(app: App, mut shutdown_rx: ShutdownRx, bot_tx: Sender<BotMessag
 
     let cors = CorsLayer::permissive();
 
+    let rate_limiter = app.config.rate_limit.clone().map(|config| {
+        RateLimiter::new(config, app.config.admin_api_key.clone())
+            .expect("Invalid rate limit config")
+    });
+
     let mut api = OpenApi::default();
 
     let admin_routes = ApiRouter::new()
@@ -68,7 +74,7 @@ pub async fn run(app: App, mut shutdown_rx: ShutdownRx, bot_tx: Sender<BotMessag
         .route_layer(middleware::from_fn_with_state(app.clone(), admin_auth))
         .layer(Extension(bot_tx));
 
-    let app = ApiRouter::new()
+    let routes = ApiRouter::new()
         .nest("/admin", admin_routes)
         .api_route(
             "/channels",
@@ -148,7 +154,18 @@ pub async fn run(app: App, mut shutdown_rx: ShutdownRx, bot_tx: Sender<BotMessag
         .route("/docs", Scalar::new("/openapi.json").axum_route())
         .route("/openapi.json", get(serve_openapi))
         .route("/assets/{*asset}", get(frontend::static_asset))
-        .fallback(frontend::static_asset)
+        .fallback(frontend::static_asset);
+    let routes = match rate_limiter {
+        Some(limiter) => {
+            info!("Rate limiting requests");
+            routes.layer(middleware::from_fn_with_state(
+                limiter,
+                rate_limit::rate_limit,
+            ))
+        }
+        None => routes,
+    };
+    let app = routes
         .layer(middleware::from_fn(capabilities_header_middleware))
         .layer(
             TraceLayer::new_for_http()
@@ -174,13 +191,16 @@ pub async fn run(app: App, mut shutdown_rx: ShutdownRx, bot_tx: Sender<BotMessag
         .await
         .expect("Could not create TCP listener");
 
-    axum::serve(listener, ServiceExt::<Request>::into_make_service(app))
-        .with_graceful_shutdown(async move {
-            shutdown_rx.changed().await.ok();
-            debug!("Shutting down web task");
-        })
-        .await
-        .unwrap();
+    axum::serve(
+        listener,
+        ServiceExt::<Request>::into_make_service_with_connect_info::<SocketAddr>(app),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown_rx.changed().await.ok();
+        debug!("Shutting down web task");
+    })
+    .await
+    .unwrap();
 }
 
 pub fn parse_listen_addr(addr: &str) -> Result<SocketAddr, AddrParseError> {
